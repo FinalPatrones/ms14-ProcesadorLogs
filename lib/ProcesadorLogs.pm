@@ -15,6 +15,7 @@ sub startup ($self) {
 
   # Normal route to controller
   $r->get('/')->to('Example#welcome');
+  $r->get('/salud' => sub ($c) { $c->render(json => {servicio => 'ms14', estado => 'ok'}) });
 }
 
 1;
