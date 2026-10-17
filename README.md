@@ -9,7 +9,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Lenguaje / framework | Perl · Mojolicious |
 | Almacenamiento | db15 logs planos (lectura) · db07 Loki (lectura) · db06 Elasticsearch (`logs-*`, escritura) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Sin código: solo documentación inicial |
+| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
 
 ## Qué hace
 
@@ -74,6 +74,18 @@ db15 / db07 ──► parsear ──► normalizar ──► enriquecer ──�
 ## Pendientes
 
 - Alternativa de no construir: Logstash o Vector implementan tuberías de filtros listas para usar. Un ms14 propio se justifica para mostrar el patrón de forma explícita.
+
+## Ejecución local
+
+Esqueleto generado con `mojo generate app ProcesadorLogs` (Mojolicious 9.50, Perl 5.42).
+
+```bash
+cpanm --installdeps .                    # instala dependencias de cpanfile
+prove -l t                               # pruebas
+perl script/procesador_logs daemon       # levanta el servicio en http://localhost:3000
+```
+
+Requiere Perl 5.16 o superior.
 
 ## Referencias
 
