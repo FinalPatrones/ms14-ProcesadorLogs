@@ -1,0 +1,367 @@
+openapi: 3.0.3
+
+info:
+  title: ms14 - Procesador de logs
+  description: |
+    Microservicio **Procesador de logs** de la plataforma de day trading *Acciones UD*
+    (dominio **Transparencia**, catálogo de arquitectura ms14).
+
+    Implementa el patrón **tubería y filtro** sobre los logs técnicos: los lee de Loki
+    (db07) o de los archivos planos diarios (db15), los transforma por etapas
+    (parsear → normalizar → enriquecer → clasificar) y los indexa en Elasticsearch
+    (db06, índices `logs-*`). Detecta patrones técnicos (accesos no autorizados
+    repetidos, latencias altas, errores en ráfaga) y publica `AlarmaTecnica`.
+
+    El procesamiento es por lotes, diario, e **idempotente**: cada línea tiene un
+    identificador determinista, por lo que reprocesar un día no duplica documentos.
+
+    Los logs sirven para operar y optimizar; la evidencia legal proviene de los eventos
+    de ms09, no de este servicio.
+
+    **Convenciones de rutas**
+    - Las rutas `/admin/*` se exponen como `/api/<ruta>` a través de inf01 (Nginx) y
+      requieren el JWT emitido por ms01 **con rol administrador**.
+    - La ruta pública exacta hacia ms14 en inf01 está por definir
+      (propuesta: `/api/logs/admin/...`).
+
+    > Estado: los contratos de ms14 están en borrador. Los esquemas de este documento
+    > son una especificación propuesta a partir de `contratos.md`, el README del servicio
+    > y el catálogo de arquitectura; se ajustarán durante el desarrollo.
+  version: 0.1.0-draft
+  contact:
+    name: Acciones UD - ms14 Procesador de logs
+  license:
+    name: Uso académico (Universidad Distrital)
+
+servers:
+  - url: https://api.accionesud.local/api/logs
+    description: Pasarela pública (inf01 / Nginx), ruta propuesta. Requiere JWT de administrador.
+  - url: http://localhost:3000
+    description: Entorno local (perl script/procesador_logs daemon)
+
+tags:
+  - name: Tubería
+    description: Operación y configuración de la tubería de procesamiento de logs.
+
+paths:
+  /admin/tuberia/ejecutar:
+    post:
+      tags: [Tubería]
+      operationId: ejecutarTuberia
+      summary: Procesa o reprocesa un día
+      description: >
+        Dispara el procesamiento por lotes de los logs de la fecha indicada. Si la fecha
+        ya se había procesado, la vuelve a procesar sin duplicar documentos (idempotencia
+        por identificador determinista por línea).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: fecha
+          in: query
+          required: true
+          description: Día a procesar o reprocesar, en formato AAAA-MM-DD.
+          schema:
+            type: string
+            format: date
+            example: "2026-10-30"
+      responses:
+        "202":
+          description: Ejecución aceptada (procesamiento por lotes iniciado).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EjecucionAceptada"
+              examples:
+                default:
+                  value:
+                    ejecucion_id: ejec_20261030
+                    fecha: "2026-10-30"
+                    estado: en_proceso
+        "400":
+          description: Fecha ausente o con formato inválido.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/Prohibido"
+
+  /admin/tuberia/estado:
+    get:
+      tags: [Tubería]
+      operationId: estadoTuberia
+      summary: Estado de la última ejecución
+      description: >
+        Devuelve el estado de la última ejecución (o de la fecha indicada): líneas
+        procesadas, documentos indexados y errores.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: fecha
+          in: query
+          required: false
+          description: Día a consultar (AAAA-MM-DD). Si se omite, devuelve la última ejecución.
+          schema:
+            type: string
+            format: date
+            example: "2026-10-30"
+      responses:
+        "200":
+          description: Estado de la ejecución.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EstadoEjecucion"
+              examples:
+                default:
+                  value:
+                    ejecucion_id: ejec_20261030
+                    fecha: "2026-10-30"
+                    estado: completada
+                    iniciada_en: "2026-10-31T02:00:00Z"
+                    finalizada_en: "2026-10-31T02:04:12Z"
+                    lineas_procesadas: 184230
+                    documentos_indexados: 184230
+                    errores: 3
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/Prohibido"
+        "404":
+          description: No hay ejecución para la fecha indicada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /admin/tuberia/filtros:
+    get:
+      tags: [Tubería]
+      operationId: listarFiltros
+      summary: Lista los filtros de la tubería
+      description: >
+        Devuelve los filtros de la tubería con su estado (activo/inactivo) y su orden de
+        ejecución.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Filtros configurados.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  filtros:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Filtro"
+              examples:
+                default:
+                  value:
+                    filtros:
+                      - id: parsear
+                        nombre: Parsear
+                        activo: true
+                        orden: 1
+                      - id: normalizar
+                        nombre: Normalizar
+                        activo: true
+                        orden: 2
+                      - id: enriquecer
+                        nombre: Enriquecer
+                        activo: true
+                        orden: 3
+                      - id: clasificar
+                        nombre: Clasificar
+                        activo: true
+                        orden: 4
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/Prohibido"
+    put:
+      tags: [Tubería]
+      operationId: actualizarFiltros
+      summary: Activa, desactiva u ordena filtros
+      description: >
+        Reemplaza la configuración de los filtros: permite activarlos, desactivarlos y
+        cambiar su orden de ejecución dentro de la tubería.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filtros:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/FiltroConfig"
+              required: [filtros]
+            examples:
+              default:
+                value:
+                  filtros:
+                    - id: parsear
+                      activo: true
+                      orden: 1
+                    - id: normalizar
+                      activo: true
+                      orden: 2
+                    - id: enriquecer
+                      activo: false
+                      orden: 3
+                    - id: clasificar
+                      activo: true
+                      orden: 4
+      responses:
+        "200":
+          description: Configuración de filtros actualizada.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  filtros:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Filtro"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/Prohibido"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        JWT emitido por ms01 (Identidad y Perfil) con rol administrador, validado por inf01.
+
+  responses:
+    NoAutorizado:
+      description: Falta el JWT o no es válido.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Prohibido:
+      description: El usuario autenticado no tiene rol administrador.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    SolicitudInvalida:
+      description: La solicitud es inválida.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    EstadoProceso:
+      type: string
+      enum: [en_proceso, completada, fallida]
+      example: completada
+
+    EjecucionAceptada:
+      type: object
+      properties:
+        ejecucion_id:
+          type: string
+          example: ejec_20261030
+        fecha:
+          type: string
+          format: date
+          example: "2026-10-30"
+        estado:
+          $ref: "#/components/schemas/EstadoProceso"
+      required: [ejecucion_id, fecha, estado]
+
+    EstadoEjecucion:
+      type: object
+      properties:
+        ejecucion_id:
+          type: string
+          example: ejec_20261030
+        fecha:
+          type: string
+          format: date
+          example: "2026-10-30"
+        estado:
+          $ref: "#/components/schemas/EstadoProceso"
+        iniciada_en:
+          type: string
+          format: date-time
+          example: "2026-10-31T02:00:00Z"
+        finalizada_en:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2026-10-31T02:04:12Z"
+        lineas_procesadas:
+          type: integer
+          example: 184230
+        documentos_indexados:
+          type: integer
+          example: 184230
+        errores:
+          type: integer
+          example: 3
+      required: [ejecucion_id, fecha, estado]
+
+    Filtro:
+      type: object
+      description: Filtro de la tubería (parsear, normalizar, enriquecer, clasificar).
+      properties:
+        id:
+          type: string
+          example: parsear
+        nombre:
+          type: string
+          example: Parsear
+        activo:
+          type: boolean
+          example: true
+        orden:
+          type: integer
+          description: Posición del filtro en la cadena de procesamiento.
+          example: 1
+      required: [id, activo, orden]
+
+    FiltroConfig:
+      type: object
+      description: Configuración deseada de un filtro.
+      properties:
+        id:
+          type: string
+          example: parsear
+        activo:
+          type: boolean
+          example: true
+        orden:
+          type: integer
+          example: 1
+      required: [id, activo, orden]
+
+    Error:
+      type: object
+      properties:
+        codigo:
+          type: string
+          description: Código de error legible por máquina.
+          example: prohibido
+        mensaje:
+          type: string
+          description: Descripción del error.
+          example: Se requiere rol administrador.
+      required: [codigo, mensaje]
