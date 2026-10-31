@@ -34,7 +34,7 @@ info:
     name: Uso académico (Universidad Distrital)
 
 servers:
-  - url: https://api.accionesud.local/api/logs
+  - url: https://accionesud.online/api/logs
     description: Pasarela pública (inf01 / Nginx), ruta propuesta. Requiere JWT de administrador.
   - url: http://localhost:3000
     description: Entorno local (perl script/procesador_logs daemon)
