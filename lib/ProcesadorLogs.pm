@@ -16,6 +16,12 @@ sub startup ($self) {
   # Normal route to controller
   $r->get('/')->to('Example#welcome');
   $r->get('/salud' => sub ($c) { $c->render(json => {servicio => 'ms14', estado => 'ok'}) });
+
+  # Administración de la tubería de logs (patrón tubería y filtro, ms14).
+  # inf01 expone estas rutas como /api/<ruta> y exige JWT con rol administrador.
+  my $admin = $r->any('/admin/tuberia');
+  $admin->post('/ejecutar')->to('Tuberia#ejecutar');
+  $admin->get('/estado')->to('Tuberia#estado');
 }
 
 1;
