@@ -9,7 +9,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Lenguaje / framework | Perl · Mojolicious |
 | Almacenamiento | db15 logs planos (lectura) · db07 Loki (lectura) · db06 Elasticsearch (`logs-*`, escritura) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
+| Estado | Esqueleto de la tubería (filtros **parsear** y **normalizar**) sobre db15 — tarea S5-14 |
 
 ## Qué hace
 
@@ -71,9 +71,81 @@ db15 / db07 ──► parsear ──► normalizar ──► enriquecer ──�
 | Procesamiento por lotes idempotente | Reprocesar un día no duplica documentos. |
 | Observabilidad separada de la evidencia | Los logs sirven para operar; la evidencia legal es de ms09. |
 
+## Estado de implementación (S5-14)
+
+Esqueleto de la tubería con los **dos primeros filtros** sobre db15. Se adelanta
+el riesgo de S6-10 (Perl es nuevo para el equipo).
+
+**Implementado**
+
+| Componente | Archivo | Qué hace |
+|---|---|---|
+| Interfaz de filtro | `lib/ProcesadorLogs/Pipeline/Filtro.pm` | Contrato común: `procesar($registro)` devuelve un registro o `undef`. |
+| Filtro 1 · parsear | `lib/ProcesadorLogs/Pipeline/Parsear.pm` | Extrae campos crudos con una regex por formato de servicio (`kv`, `java`, `acceso`). |
+| Filtro 2 · normalizar | `lib/ProcesadorLogs/Pipeline/Normalizar.pm` | Lleva el crudo al esquema común (hora, servicio, nivel, usuario, traceId, evento) + id determinista. |
+| Orquestador | `lib/ProcesadorLogs/Pipeline.pm` | Encadena los filtros y procesa un día de db15 (`procesar_dia`). |
+| Endpoints | `lib/ProcesadorLogs/Controller/Tuberia.pm` | `POST /admin/tuberia/ejecutar?fecha=` y `GET /admin/tuberia/estado`. |
+
+Cada filtro es independiente y se prueba por separado. Un formato de servicio
+nuevo es una entrada más en el catálogo de regex de `Parsear.pm`, sin tocar los
+existentes.
+
+**Formatos de log reconocidos**
+
+| id | Servicios de ejemplo | Línea de muestra |
+|---|---|---|
+| `kv` | ms04 | `… level=INFO svc=ms04 user=u1001 trace=abc123 evento=OrdenCreada msg="…"` |
+| `java` | ms01, ms06 | `2026-11-04 09:15:30.120  INFO 1 --- [ms01] [trace=abc123] u1001 : UsuarioRegistrado …` |
+| `acceso` | ms03, gateway | `2026-11-04T09:15:30Z INFO ms03 u1001 trace=abc123 GET /cotizaciones/AAPL 200 12ms` |
+
+**Esquema común de salida** (lo que consumirán los filtros de S6-10 y la escritura a db06):
+
+```json
+{ "id": "<sha1 determinista>", "hora": "2026-11-04T09:15:30.123Z",
+  "servicio": "ms04", "nivel": "INFO", "usuario": "u1001",
+  "traceId": "abc123", "evento": "OrdenCreada" }
+```
+
+**Fuera de alcance de S5-14** (llega con S6-10): filtros *enriquecer* y
+*clasificar*, lectura desde Loki (db07), escritura a Elasticsearch (db06),
+publicación de `AlarmaTecnica` y la configuración de filtros vía
+`GET · PUT /admin/tuberia/filtros`.
+
+### Pruebas
+
+Las pruebas van por filtro, con líneas reales de ejemplo de cada servicio
+(incluidos casos raros: líneas en blanco y basura), más una prueba de
+integración de un día con 3 servicios.
+
+| Archivo | Cubre |
+|---|---|
+| `Test/parsear.t` | Filtro parsear con líneas de ms01, ms03 y ms04 + casos raros. |
+| `Test/normalizar.t` | Esquema común, niveles, fecha ISO-8601 e idempotencia del id. |
+| `Test/pipeline.t` | Procesa un día de 3 servicios y produce registros normalizados (criterio de terminado). |
+| `Test/endpoints.t` | `ejecutar` y `estado` sobre los logs de ejemplo. |
+
+Como el equipo trabaja en Windows sin Perl local, las pruebas se corren en el
+contenedor oficial `perl:5.42-slim` (el mismo del `Dockerfile`):
+
+```bash
+docker run --rm -v "${PWD}:/app" -w /app perl:5.42-slim \
+  sh -c "cpanm --notest --quiet --installdeps . && prove -l Test"
+```
+
+Última corrida: **143 pruebas en 5 archivos, todas verdes**.
+
+Los logs de ejemplo viven en `Test/fixtures/logs/{servicio}/{servicio}-2026-11-04.log`
+y replican el layout de db15 (`/srv/acciones-ud/logs/{servicio}/`).
+
 ## Pendientes
 
-- Alternativa de no construir: Logstash o Vector implementan tuberías de filtros listas para usar. Un ms14 propio se justifica para mostrar el patrón de forma explícita.
+- Filtros *enriquecer* y *clasificar*, salida a db06 y `AlarmaTecnica` (S6-10).
+- Acordar con cada servicio el formato de log definitivo; hoy se reconocen tres
+  formatos de ejemplo (`kv`, `java`, `acceso`) y las regex deben probarse con
+  líneas reales de producción.
+- Alternativa de no construir: Logstash o Vector implementan tuberías de filtros
+  listas para usar. Un ms14 propio se justifica para mostrar el patrón de forma
+  explícita.
 
 ## Ejecución local
 
@@ -81,7 +153,7 @@ Esqueleto generado con `mojo generate app ProcesadorLogs` (Mojolicious 9.50, Per
 
 ```bash
 cpanm --installdeps .                    # instala dependencias de cpanfile
-prove -l t                               # pruebas
+prove -l Test                            # pruebas
 perl script/procesador_logs daemon       # levanta el servicio en http://localhost:3000
 ```
 
