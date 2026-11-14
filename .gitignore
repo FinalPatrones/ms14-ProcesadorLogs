@@ -2,3 +2,12 @@
 /log/
 *.log
 .env
+
+# Logs de ejemplo de las pruebas (db15 simulado): sí se versionan.
+!Test/fixtures/**/*.log
+
+# Calidad
+/cover_db/
+
+# Borradores de PR (repositorios/CLAUDE.md §3)
+docs/pr/

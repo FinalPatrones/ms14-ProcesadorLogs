@@ -1,0 +1,31 @@
+# Perl::Critic para ms14. Severidad 3 (harsh) con las excepciones propias de Mojolicious.
+severity = 3
+verbose  = %f:%l:%c %m [%p] (sev. %s)\n
+
+# Mojo::Base -strict / -base / -signatures ya activa strict y warnings.
+[TestingAndDebugging::RequireUseStrict]
+equivalent_modules = Mojo::Base
+[TestingAndDebugging::RequireUseWarnings]
+equivalent_modules = Mojo::Base
+
+# Las firmas (-signatures) desempaquetan @_ por sí solas.
+[-Subroutines::RequireArgUnpacking]
+# Los controladores de Mojolicious devuelven el resultado de render implícitamente.
+[-Subroutines::RequireFinalReturn]
+# Las regex con /x documentadas línea a línea ya cumplen el propósito.
+[-RegularExpressions::RequireDotMatchAnything]
+[-RegularExpressions::RequireLineBoundaryMatching]
+# Los textos en español usan tildes; no se exige ASCII.
+[-ValuesAndExpressions::ProhibitImplicitNewlines]
+[-Documentation::RequirePodSections]
+# PPI confunde las firmas (use Mojo::Base ..., -signatures) con prototipos.
+[-Subroutines::ProhibitSubroutinePrototypes]
+# Contrato de la tubería y del "under" de Mojolicious: un filtro devuelve undef para
+# descartar el registro; siempre se llama en contexto escalar.
+[-Subroutines::ProhibitExplicitReturnUndef]
+# /x se usa en las regex de varias partes (Parsear); exigirlo en /^\d+$/ no aporta.
+[-RegularExpressions::RequireExtendedFormatting]
+# Las regex de los formatos de log (Parsear, Normalizar) son largas a propósito: van en
+# /x, una parte por línea y comentadas; partirlas en qr// sueltos no las haría más claras.
+[RegularExpressions::ProhibitComplexRegexes]
+max_characters = 400

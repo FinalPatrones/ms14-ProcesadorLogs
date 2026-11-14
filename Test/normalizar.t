@@ -50,22 +50,19 @@ sub norm ($servicio, $archivo, $nro, $linea) {
   my $doc = norm('ms03', 'ms03-2026-11-04.log', 3,
     '2026-11-04T09:15:40Z ERROR ms03 - trace=abc150 GET /cotizaciones/XXXX 500 8ms');
   ok $doc, 'ms03 normaliza';
-  is $doc->{nivel},    'ERROR', 'ms03: nivel ERROR';
-  is $doc->{servicio}, 'ms03',  'ms03: servicio';
-  is $doc->{traceId},  'abc150','ms03: traceId';
-  is $doc->{usuario},  '-',     'ms03: usuario "-" se conserva como crudo del acceso';
+  is $doc->{nivel},    'ERROR',  'ms03: nivel ERROR';
+  is $doc->{servicio}, 'ms03',   'ms03: servicio';
+  is $doc->{traceId},  'abc150', 'ms03: traceId';
+  is $doc->{usuario},  '-',      'ms03: usuario "-" se conserva como crudo del acceso';
 }
 
 # --- Idempotencia: mismo servicio/archivo/línea -> mismo id -------------------
 {
-  my $a = norm('ms04', 'ms04-2026-11-04.log', 7,
-    '2026-11-04T09:15:30Z level=INFO svc=ms04 user=u1 trace=t1 evento=E');
-  my $b = norm('ms04', 'ms04-2026-11-04.log', 7,
-    '2026-11-04T09:15:30Z level=INFO svc=ms04 user=u1 trace=t1 evento=E');
+  my $a = norm('ms04', 'ms04-2026-11-04.log', 7, '2026-11-04T09:15:30Z level=INFO svc=ms04 user=u1 trace=t1 evento=E');
+  my $b = norm('ms04', 'ms04-2026-11-04.log', 7, '2026-11-04T09:15:30Z level=INFO svc=ms04 user=u1 trace=t1 evento=E');
   is $a->{id}, $b->{id}, 'id determinista: reprocesar la misma línea da el mismo id';
 
-  my $c = norm('ms04', 'ms04-2026-11-04.log', 8,
-    '2026-11-04T09:15:30Z level=INFO svc=ms04 user=u1 trace=t1 evento=E');
+  my $c = norm('ms04', 'ms04-2026-11-04.log', 8, '2026-11-04T09:15:30Z level=INFO svc=ms04 user=u1 trace=t1 evento=E');
   isnt $a->{id}, $c->{id}, 'líneas distintas -> ids distintos';
 }
 

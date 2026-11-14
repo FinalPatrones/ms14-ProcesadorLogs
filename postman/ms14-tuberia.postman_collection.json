@@ -1,0 +1,191 @@
+{
+  "info": {
+    "name": "ms14 Procesador de logs",
+    "description": "Pruebas de integración de ms14 (S6-22, AUD-211): permisos, ejecución y reproceso de un día, estado por servicio, historial y alarmas técnicas. Contra el servicio directo (baseUrl=http://localhost:3000) con ACCIONES_UD_LOGS apuntando a Test/fixtures/logs; se envían X-Usuario-Id y X-Usuario-Roles como lo haría inf01. Contra la VPS: baseUrl=https://accionesud.online/api con un JWT de administrador.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    }
+  ],
+  "item": [
+    {
+      "name": "Salud",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/salud",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Estado sin sesión → 401",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/admin/tuberia/estado",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ejecutar como inversionista → 403",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/admin/tuberia/ejecutar?fecha=2026-11-04",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "u-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Fecha inválida → 400",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/admin/tuberia/ejecutar?fecha=2026-13-40",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "admin-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400 fecha_invalida', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().codigo).to.eql('fecha_invalida'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ejecutar un día",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/admin/tuberia/ejecutar?fecha=2026-11-04",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "admin-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('202 completada', () => { pm.response.to.have.status(202); pm.expect(pm.response.json().estado).to.eql('completada'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reprocesar otro día con alarmas",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/admin/tuberia/ejecutar?fecha=2026-11-05",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "admin-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('202 con 2 alarmas', () => { pm.response.to.have.status(202); pm.expect(pm.response.json().alarmas).to.eql(2); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Estado, historial y alarmas",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/admin/tuberia/estado",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "admin-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con la última ejecución', () => { pm.response.to.have.status(200); pm.expect(d.fecha).to.eql('2026-11-05'); });",
+              "pm.test('detalle por servicio con niveles', () => pm.expect(d.servicios.ms09.niveles.ERROR).to.eql(12));",
+              "pm.test('historial con las dos ejecuciones, la más reciente primero', () => pm.expect(d.historial.map(h => h.fecha).slice(0, 2)).to.eql(['2026-11-05', '2026-11-04']));",
+              "pm.test('alarmas recientes', () => pm.expect(d.alarmas_recientes.map(a => a.tipo + ':' + a.servicio)).to.include.members(['ERRORES_ALTOS:ms09', 'LINEAS_ILEGIBLES:ms13']));",
+              "pm.test('umbrales visibles', () => pm.expect(d.umbrales.errores).to.eql(10));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

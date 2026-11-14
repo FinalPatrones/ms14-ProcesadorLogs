@@ -19,10 +19,7 @@ has raiz_logs => sub { $ENV{ACCIONES_UD_LOGS} // '/srv/acciones-ud/logs' };
 
 # Filtros de la tubería, en orden. Cada uno respeta la interfaz Filtro->procesar.
 has filtros => sub {
-  [
-    ProcesadorLogs::Pipeline::Parsear->new,
-    ProcesadorLogs::Pipeline::Normalizar->new,
-  ];
+  [ProcesadorLogs::Pipeline::Parsear->new, ProcesadorLogs::Pipeline::Normalizar->new,];
 };
 
 # Procesa un registro crudo a través de todos los filtros activos.
@@ -43,19 +40,23 @@ sub procesar_registro ($self, $registro) {
 sub procesar_lineas ($self, $servicio, $archivo, $lineas) {
   my @docs;
   my ($total, $ok, $descartadas) = (0, 0, 0);
+  my %niveles;
 
   my $nro = 0;
   for my $linea (@$lineas) {
     $nro++;
     $total++;
-    my $registro = $self->procesar_registro({
-      servicio  => $servicio,
-      archivo   => $archivo,
-      linea_nro => $nro,
-      linea     => $linea,
-    });
+    my $registro = $self->procesar_registro(
+      {
+        servicio  => $servicio,
+        archivo   => $archivo,
+        linea_nro => $nro,
+        linea     => $linea,
+      }
+    );
     if ($registro && $registro->{doc}) {
       push @docs, $registro->{doc};
+      $niveles{$registro->{doc}{nivel}}++;
       $ok++;
     }
     else {
@@ -63,7 +64,7 @@ sub procesar_lineas ($self, $servicio, $archivo, $lineas) {
     }
   }
 
-  return { docs => \@docs, lineas => $total, ok => $ok, descartadas => $descartadas };
+  return {docs => \@docs, lineas => $total, ok => $ok, descartadas => $descartadas, niveles => \%niveles};
 }
 
 # Procesa todos los servicios de un día leyendo db15.
@@ -77,6 +78,7 @@ sub procesar_dia ($self, $fecha) {
   my %por_servicio;
   my @docs;
   my ($lineas, $ok, $descartadas) = (0, 0, 0);
+  my %niveles;
 
   if (-d $raiz) {
     for my $dir (sort { $a->basename cmp $b->basename } @{$raiz->list({dir => 1})}) {
@@ -93,7 +95,9 @@ sub procesar_dia ($self, $fecha) {
         lineas      => $r->{lineas},
         ok          => $r->{ok},
         descartadas => $r->{descartadas},
+        niveles     => $r->{niveles},
       };
+      $niveles{$_} += $r->{niveles}{$_} for keys %{$r->{niveles}};
       push @docs, @{$r->{docs}};
       $lineas      += $r->{lineas};
       $ok          += $r->{ok};
@@ -102,12 +106,13 @@ sub procesar_dia ($self, $fecha) {
   }
 
   return {
-    fecha        => $fecha,
-    servicios    => \%por_servicio,
-    docs         => \@docs,
-    lineas       => $lineas,
-    ok           => $ok,
-    descartadas  => $descartadas,
+    fecha       => $fecha,
+    servicios   => \%por_servicio,
+    docs        => \@docs,
+    lineas      => $lineas,
+    ok          => $ok,
+    descartadas => $descartadas,
+    niveles     => \%niveles,
   };
 }
 

@@ -2,32 +2,75 @@ use Mojo::Base -strict;
 use Test::More;
 use Test::Mojo;
 
+use File::Temp qw(tempdir);
 use Mojo::File qw(curfile);
 
-# Apunta la tubería a los logs de ejemplo del repo (db15 simulado).
+# Apunta la tubería a los logs de ejemplo del repo (db15 simulado) y el estado a un
+# archivo temporal (en producción, /tmp/ms14-estado.json dentro del contenedor).
 $ENV{ACCIONES_UD_LOGS} = curfile->dirname->child('fixtures', 'logs')->to_string;
+$ENV{MS14_ESTADO}      = tempdir(CLEANUP => 1) . '/estado.json';
 
-my $t = Test::Mojo->new('ProcesadorLogs');
+my $t     = Test::Mojo->new('ProcesadorLogs');
+my %ADMIN = ('X-Usuario-Id' => 'admin-1', 'X-Usuario-Roles' => 'ADMINISTRADOR');
 
-# Salud (ya existente en el esqueleto).
+# Salud: pública.
 $t->get_ok('/salud')->status_is(200)->json_is({servicio => 'ms14', estado => 'ok'});
 
+# Permisos: sin sesión 401, otro rol 403 (inf01 pone las cabeceras tras validar el JWT).
+$t->get_ok('/admin/tuberia/estado')->status_is(401)->json_is('/codigo' => 'no_autenticado');
+$t->post_ok(
+  '/admin/tuberia/ejecutar?fecha=2026-11-04' => {'X-Usuario-Id' => 'u-1', 'X-Usuario-Roles' => 'INVERSIONISTA'})
+  ->status_is(403)
+  ->json_is('/codigo' => 'sin_permiso');
+
+# Antes de ejecutar no hay estado.
+$t->get_ok('/admin/tuberia/estado' => \%ADMIN)->status_is(404)->json_is('/codigo' => 'sin_ejecucion');
+
 # Ejecutar la tubería de un día con 3 servicios de ejemplo.
-$t->post_ok('/admin/tuberia/ejecutar?fecha=2026-11-04')
+$t->post_ok('/admin/tuberia/ejecutar?fecha=2026-11-04' => \%ADMIN)
   ->status_is(202)
-  ->json_is('/fecha'  => '2026-11-04')
-  ->json_is('/estado' => 'completada');
+  ->json_is('/fecha'   => '2026-11-04')
+  ->json_is('/estado'  => 'completada')
+  ->json_is('/alarmas' => 0);
 
 # Estado refleja la última ejecución: 11 líneas leídas, 9 normalizadas, 2 descartadas.
-$t->get_ok('/admin/tuberia/estado')
+$t->get_ok('/admin/tuberia/estado' => \%ADMIN)
   ->status_is(200)
-  ->json_is('/fecha'                => '2026-11-04')
-  ->json_is('/estado'               => 'completada')
-  ->json_is('/documentos_indexados' => 9);
+  ->json_is('/fecha'                        => '2026-11-04')
+  ->json_is('/estado'                       => 'completada')
+  ->json_is('/lineas_procesadas'            => 11)
+  ->json_is('/documentos_indexados'         => 9)
+  ->json_is('/errores'                      => 2)
+  ->json_is('/solicitada_por'               => 'admin-1')
+  ->json_is('/servicios/ms01/descartadas'   => 2)
+  ->json_is('/servicios/ms01/niveles/ERROR' => 1)
+  ->json_is('/niveles/WARN'                 => 2)
+  ->json_is('/umbrales/errores'             => 10)
+  ->json_is('/historial/0/fecha'            => '2026-11-04');
+
+# Reprocesar otro día con formatos reales: aparecen las alarmas y el historial crece.
+$t->post_ok('/admin/tuberia/ejecutar?fecha=2026-11-05' => \%ADMIN)->status_is(202)->json_is('/alarmas' => 2);
+$t->get_ok('/admin/tuberia/estado' => \%ADMIN)
+  ->status_is(200)
+  ->json_is('/fecha'                        => '2026-11-05')
+  ->json_is('/historial/1/fecha'            => '2026-11-04')
+  ->json_is('/historial/0/alarmas'          => 2)
+  ->json_is('/alarmas_recientes/0/tipo'     => 'ERRORES_ALTOS')
+  ->json_is('/alarmas_recientes/0/servicio' => 'ms09')
+  ->json_is('/alarmas_recientes/1/tipo'     => 'LINEAS_ILEGIBLES')
+  ->json_is('/alarmas_recientes/1/servicio' => 'ms13');
 
 # Fecha inválida -> 400.
-$t->post_ok('/admin/tuberia/ejecutar?fecha=04-11-2026')
-  ->status_is(400)
-  ->json_has('/codigo');
+for my $fecha ('04-11-2026', '2026-13-01', '') {
+  $t->post_ok("/admin/tuberia/ejecutar?fecha=$fecha" => \%ADMIN)
+    ->status_is(400)
+    ->json_is('/codigo' => 'fecha_invalida');
+}
+
+# Un día sin archivos no falla: 0 líneas.
+$t->post_ok('/admin/tuberia/ejecutar?fecha=2000-01-01' => \%ADMIN)->status_is(202);
+$t->get_ok('/admin/tuberia/estado' => \%ADMIN)
+  ->json_is('/lineas_procesadas' => 0)
+  ->json_is('/historial/2/fecha' => '2026-11-04');
 
 done_testing();

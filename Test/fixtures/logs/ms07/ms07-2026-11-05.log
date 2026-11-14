@@ -1,0 +1,2 @@
+{"time":"2026-11-05T00:15:37.397366216Z","level":"INFO","msg":"ms07 escuchando","puerto":"8080"}
+{"time":"2026-11-05T00:16:01.000Z","level":"ERROR","msg":"db05 no responde","intento":3}

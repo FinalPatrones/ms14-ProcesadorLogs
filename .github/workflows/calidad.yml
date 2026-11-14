@@ -1,0 +1,29 @@
+# Calidad de ms14 en cada PR hacia main: sintaxis, Perl::Critic, perltidy y pruebas con
+# cobertura (make calidad), en los servidores de GitHub (no en el runner de la VPS).
+
+name: Calidad
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  calidad:
+    name: Linters y pruebas
+    runs-on: ubuntu-latest
+    container: perl:5.42-slim
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Herramientas
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends make gcc libc6-dev
+          make dependencias
+
+      - name: make calidad
+        run: make calidad

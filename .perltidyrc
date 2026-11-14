@@ -1,0 +1,11 @@
+# Estilo de ms14 (el de Mojolicious): 2 espacios, líneas de 120.
+-i=2
+-ci=2
+-l=120
+-pt=2
+-bt=2
+-sbt=2
+-nsfs
+-nolq
+-wbb="% + - * / x != == >= <= =~ !~ < > | & = **= += *= &= <<= &&= -= /= |= >>= ||= //= .= %= ^= x="
+--character-encoding=utf8

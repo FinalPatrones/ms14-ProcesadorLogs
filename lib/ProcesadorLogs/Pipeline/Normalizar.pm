@@ -31,9 +31,17 @@ my %ALIAS = (
 
 # Equivalencias de nivel -> forma canónica en mayúsculas.
 my %NIVEL = (
-  trace => 'TRACE', debug => 'DEBUG', info => 'INFO',  inf  => 'INFO',
-  warn  => 'WARN',  warning => 'WARN', err  => 'ERROR', error => 'ERROR',
-  fatal => 'FATAL', crit => 'FATAL',  critical => 'FATAL',
+  trace    => 'TRACE',
+  debug    => 'DEBUG',
+  info     => 'INFO',
+  inf      => 'INFO',
+  warn     => 'WARN',
+  warning  => 'WARN',
+  err      => 'ERROR',
+  error    => 'ERROR',
+  fatal    => 'FATAL',
+  crit     => 'FATAL',
+  critical => 'FATAL',
 );
 
 sub new ($class, %args) {
@@ -87,7 +95,7 @@ sub _primero ($h, @claves) {
 
 sub _nivel_canonico ($nivel) {
   return 'INFO' unless defined $nivel && length $nivel;
-  return $NIVEL{ lc $nivel } // uc $nivel;
+  return $NIVEL{lc $nivel} // uc $nivel;
 }
 
 # Normaliza la marca de tiempo a ISO-8601 UTC con sufijo Z.
@@ -105,6 +113,7 @@ sub _a_iso_utc ($ts) {
     \s*$
   /x;
   my ($fecha, $hora, $zona) = ($+{fecha}, $+{hora}, $+{zona});
+
   # Sin zona explícita se asume UTC (acuerdo de formato de db15).
   $zona = 'Z' if !defined $zona || $zona eq 'Z' || $zona eq '+00:00' || $zona eq '+0000';
   return "${fecha}T${hora}${zona}";
@@ -112,8 +121,8 @@ sub _a_iso_utc ($ts) {
 
 # id = sha1(servicio | archivo | nro de línea). Estable entre reprocesos.
 sub _id_determinista ($registro) {
-  my $servicio = $registro->{servicio} // 'desconocido';
-  my $archivo  = $registro->{archivo}  // 'desconocido';
+  my $servicio = $registro->{servicio}  // 'desconocido';
+  my $archivo  = $registro->{archivo}   // 'desconocido';
   my $nro      = $registro->{linea_nro} // 0;
   return sha1_hex(join '|', $servicio, $archivo, $nro);
 }

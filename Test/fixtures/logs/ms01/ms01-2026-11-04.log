@@ -1,0 +1,5 @@
+2026-11-04 09:15:30.120  INFO 1 --- [ms01] [trace=abc123] u1001 : UsuarioRegistrado perfil creado
+2026-11-04 09:16:02.004  WARN 1 --- [ms01] [trace=abc124] u1002 : LoginFallido clave incorrecta
+esto no es una linea de log
+
+2026-11-04 09:17:45.500 ERROR 1 --- [ms01] [trace=abc125] : MfaExpirado codigo vencido
