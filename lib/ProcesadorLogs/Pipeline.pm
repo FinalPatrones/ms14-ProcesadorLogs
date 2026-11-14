@@ -36,10 +36,18 @@ sub procesar_registro ($self, $registro) {
 #   $servicio: ms01..ms14 (deducido del nombre de archivo).
 #   $archivo:  nombre del archivo (para el id determinista).
 #   $lineas:   array-ref de líneas (sin el salto de línea final).
-# Devuelve { docs => [...], lineas => N, ok => N, descartadas => N }.
+# Devuelve { docs => [...], lineas => N, ok => N, continuaciones => N, descartadas => N }.
+#
+# Una línea que no casa con ningún formato es CONTINUACIÓN del registro anterior si no
+# trae una hora (stack traces, banner de Spring, detalle de Hikari, salida de las
+# migraciones, líneas en blanco) y el archivo ya tuvo un registro. Si trae una hora
+# o no hay registro previo, es ILEGIBLE (descartada): así la alarma LINEAS_ILEGIBLES
+# sigue avisando de un formato de log nuevo.
+my $HORA = qr/\d{1,2}:\d{2}:\d{2}/;
+
 sub procesar_lineas ($self, $servicio, $archivo, $lineas) {
   my @docs;
-  my ($total, $ok, $descartadas) = (0, 0, 0);
+  my ($total, $ok, $continuaciones, $descartadas) = (0, 0, 0, 0);
   my %niveles;
 
   my $nro = 0;
@@ -59,12 +67,22 @@ sub procesar_lineas ($self, $servicio, $archivo, $lineas) {
       $niveles{$registro->{doc}{nivel}}++;
       $ok++;
     }
+    elsif (@docs && $linea !~ $HORA) {
+      $continuaciones++;
+    }
     else {
       $descartadas++;
     }
   }
 
-  return {docs => \@docs, lineas => $total, ok => $ok, descartadas => $descartadas, niveles => \%niveles};
+  return {
+    docs           => \@docs,
+    lineas         => $total,
+    ok             => $ok,
+    continuaciones => $continuaciones,
+    descartadas    => $descartadas,
+    niveles        => \%niveles
+  };
 }
 
 # Procesa todos los servicios de un día leyendo db15.
@@ -77,7 +95,7 @@ sub procesar_dia ($self, $fecha) {
   my $raiz = path($self->raiz_logs);
   my %por_servicio;
   my @docs;
-  my ($lineas, $ok, $descartadas) = (0, 0, 0);
+  my ($lineas, $ok, $continuaciones, $descartadas) = (0, 0, 0, 0);
   my %niveles;
 
   if (-d $raiz) {
@@ -92,27 +110,30 @@ sub procesar_dia ($self, $fecha) {
       my $r  = $self->procesar_lineas($servicio, $archivo, \@ls);
 
       $por_servicio{$servicio} = {
-        lineas      => $r->{lineas},
-        ok          => $r->{ok},
-        descartadas => $r->{descartadas},
-        niveles     => $r->{niveles},
+        lineas         => $r->{lineas},
+        ok             => $r->{ok},
+        continuaciones => $r->{continuaciones},
+        descartadas    => $r->{descartadas},
+        niveles        => $r->{niveles},
       };
       $niveles{$_} += $r->{niveles}{$_} for keys %{$r->{niveles}};
       push @docs, @{$r->{docs}};
-      $lineas      += $r->{lineas};
-      $ok          += $r->{ok};
-      $descartadas += $r->{descartadas};
+      $lineas         += $r->{lineas};
+      $ok             += $r->{ok};
+      $continuaciones += $r->{continuaciones};
+      $descartadas    += $r->{descartadas};
     }
   }
 
   return {
-    fecha       => $fecha,
-    servicios   => \%por_servicio,
-    docs        => \@docs,
-    lineas      => $lineas,
-    ok          => $ok,
-    descartadas => $descartadas,
-    niveles     => \%niveles,
+    fecha          => $fecha,
+    servicios      => \%por_servicio,
+    docs           => \@docs,
+    lineas         => $lineas,
+    ok             => $ok,
+    continuaciones => $continuaciones,
+    descartadas    => $descartadas,
+    niveles        => \%niveles,
   };
 }
 

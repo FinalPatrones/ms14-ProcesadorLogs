@@ -31,17 +31,23 @@ my %ALIAS = (
 
 # Equivalencias de nivel -> forma canónica en mayúsculas.
 my %NIVEL = (
-  trace    => 'TRACE',
-  debug    => 'DEBUG',
-  info     => 'INFO',
-  inf      => 'INFO',
-  warn     => 'WARN',
-  warning  => 'WARN',
-  err      => 'ERROR',
-  error    => 'ERROR',
-  fatal    => 'FATAL',
-  crit     => 'FATAL',
-  critical => 'FATAL',
+  trace     => 'TRACE',
+  debug     => 'DEBUG',
+  info      => 'INFO',
+  inf       => 'INFO',
+  warn      => 'WARN',
+  warning   => 'WARN',
+  err       => 'ERROR',
+  error     => 'ERROR',
+  fatal     => 'FATAL',
+  crit      => 'FATAL',
+  critical  => 'FATAL',
+  notice    => 'INFO',
+  log       => 'INFO',
+  verbose   => 'DEBUG',
+  alert     => 'FATAL',
+  emergency => 'FATAL',
+  panic     => 'FATAL',
 );
 
 sub new ($class, %args) {

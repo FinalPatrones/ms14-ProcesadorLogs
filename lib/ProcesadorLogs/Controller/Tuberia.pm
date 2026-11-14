@@ -84,6 +84,7 @@ sub ejecutar ($c) {
     lineas_procesadas    => $res->{lineas},
     documentos_indexados => $res->{ok},
     errores              => $res->{descartadas},
+    continuaciones       => $res->{continuaciones},
     servicios            => $res->{servicios},
     niveles              => $res->{niveles},
     alarmas              => $alarmas->detectar($res, $ejecucion->{finalizada_en}),
@@ -128,7 +129,7 @@ sub estado ($c) {
 }
 
 my @CAMPOS_RESUMEN = qw(ejecucion_id fecha estado iniciada_en finalizada_en lineas_procesadas
-  documentos_indexados errores solicitada_por);
+  documentos_indexados errores continuaciones solicitada_por);
 
 sub _resumen ($e) {
   my %resumen = map { $_ => $e->{$_} } grep { exists $e->{$_} } @CAMPOS_RESUMEN;
