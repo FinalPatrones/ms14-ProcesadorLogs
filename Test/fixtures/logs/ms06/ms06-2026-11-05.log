@@ -1,0 +1,2 @@
+2026-11-05T00:14:23.331Z  INFO 1 --- [ms06-portafolio-fondos] [main] o.s.b.StartupInfoLogger : Started Ms06 in 9.1 seconds
+2026-11-05T00:15:00.002Z  WARN 1 --- [ms06-portafolio-fondos] [nio-8080-exec-1] c.a.ms06.Reservas : Reserva rechazada por saldo

@@ -1,0 +1,3 @@
+2026-11-04T09:15:30Z INFO ms03 u1001 trace=abc123 GET /cotizaciones/AAPL 200 12ms
+2026-11-04T09:15:35Z INFO ms03 u1002 trace=abc126 GET /cotizaciones/MSFT 200 9ms
+2026-11-04T09:15:40Z ERROR ms03 - trace=abc150 GET /cotizaciones/XXXX 500 8ms
