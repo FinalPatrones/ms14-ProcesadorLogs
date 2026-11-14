@@ -21,12 +21,12 @@
 ```json
 { "ejecucion_id": "ejec_20261105_20261114T013000Z", "fecha": "2026-11-05", "estado": "completada",
   "iniciada_en": "2026-11-14T01:30:00Z", "finalizada_en": "2026-11-14T01:30:01Z", "solicitada_por": "uuid",
-  "lineas_procesadas": 1520, "documentos_indexados": 1310, "errores": 210,
+  "lineas_procesadas": 1520, "documentos_indexados": 1310, "errores": 30, "continuaciones": 180,
   "niveles": { "INFO": 1200, "WARN": 80, "ERROR": 28, "FATAL": 2 },
-  "servicios": { "ms09": { "lineas": 40, "ok": 40, "descartadas": 0, "niveles": { "INFO": 28, "ERROR": 12 } } },
+  "servicios": { "ms09": { "lineas": 40, "ok": 36, "continuaciones": 4, "descartadas": 0, "niveles": { "INFO": 28, "ERROR": 12 } } },
   "alarmas": [ "…las de esta ejecución…" ],
   "historial": [ { "ejecucion_id": "…", "fecha": "2026-11-05", "estado": "completada", "lineas_procesadas": 1520,
-                   "documentos_indexados": 1310, "errores": 210, "alarmas": 2, "iniciada_en": "…", "finalizada_en": "…",
+                   "documentos_indexados": 1310, "errores": 30, "continuaciones": 180, "alarmas": 2, "iniciada_en": "…", "finalizada_en": "…",
                    "solicitada_por": "uuid" } ],
   "alarmas_recientes": [ { "tipo": "ERRORES_ALTOS", "severidad": "ALTA", "servicio": "ms09", "fecha": "2026-11-05",
                            "valor": 12, "umbral": 10, "mensaje": "ms09 registró 12 líneas ERROR/FATAL el 2026-11-05 (umbral 10).",
@@ -35,6 +35,8 @@
 ```
 
 - `errores` son las líneas que no se pudieron leer (descartadas); los ERROR/FATAL de los servicios están en `niveles`.
+- `continuaciones` (14-nov) son líneas sin hora que siguen a un registro: stack traces, banner de Spring, salida de las migraciones, líneas en blanco. Pertenecen al registro anterior y no cuentan como ilegibles. Una línea con hora y formato desconocido sí es ilegible.
+- Formatos reconocidos: Spring Boot, `slog` (texto y JSON), logfmt (`level=` y `ts=`/`time=`), gunicorn, `logging` de Python, Mojolicious, GIN, NestJS (sin colores ANSI), nginx (combined y error), PostgreSQL, RabbitMQ, Redis, Elasticsearch (ECS) y MongoDB (JSON). Las horas sin zona se toman en UTC.
 - Alarmas: `ERRORES_ALTOS` (ERROR + FATAL de un servicio ≥ `MS14_UMBRAL_ERRORES`, 10; `CRITICA` si hay FATAL) y `LINEAS_ILEGIBLES` (% de descartadas ≥ `MS14_UMBRAL_DESCARTADAS`, 50, con al menos `MS14_MINIMO_LINEAS`, 20). Se detectan para el panel; publicar `AlarmaTecnica` e indexar en db06 es S6-10b (AUD-207).
 - El estado vive en `MS14_ESTADO` (`/tmp/ms14-estado.json`), compartido por los procesos del prefork; guarda las últimas 30 ejecuciones y 100 alarmas y se pierde al recrear el contenedor.
 

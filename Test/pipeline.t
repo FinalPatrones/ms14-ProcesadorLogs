@@ -26,9 +26,14 @@ ok $res->{servicios}{ms01}, 'ms01 procesado';
 ok $res->{servicios}{ms03}, 'ms03 procesado';
 ok $res->{servicios}{ms04}, 'ms04 procesado';
 
-# ms01 tiene 3 líneas válidas + 1 basura (descartada) + 1 en blanco (descartada).
-is $res->{servicios}{ms01}{ok},          3, 'ms01: 3 líneas normalizadas';
-is $res->{servicios}{ms01}{descartadas}, 2, 'ms01: 2 líneas descartadas (basura + blanco)';
+# ms01 tiene 3 líneas válidas, 2 continuaciones (texto sin hora y una línea en blanco tras
+# un registro) y 1 ilegible (trae hora pero ningún formato la reconoce).
+is $res->{servicios}{ms01}{lineas},         6, 'ms01: 6 líneas';
+is $res->{servicios}{ms01}{ok},             3, 'ms01: 3 líneas normalizadas';
+is $res->{servicios}{ms01}{continuaciones}, 2, 'ms01: 2 continuaciones (sin hora, tras un registro)';
+is $res->{servicios}{ms01}{descartadas},    1, 'ms01: 1 ilegible (hora con formato desconocido)';
+is $res->{continuaciones},                  2, 'total: 2 continuaciones';
+is $res->{descartadas},                     1, 'total: 1 ilegible';
 
 is $res->{servicios}{ms03}{ok}, 3, 'ms03: 3 líneas normalizadas';
 is $res->{servicios}{ms04}{ok}, 3, 'ms04: 3 líneas normalizadas';
@@ -52,6 +57,13 @@ my $res2 = $tuberia->procesar_dia('2026-11-04');
 my @ids1 = sort map { $_->{id} } @{$res->{docs}};
 my @ids2 = sort map { $_->{id} } @{$res2->{docs}};
 is_deeply \@ids2, \@ids1, 'reprocesar el día no cambia los ids (idempotente)';
+
+# Una línea sin hora antes de cualquier registro no tiene a quién pegarse: es ilegible.
+my $sueltas = $tuberia->procesar_lineas('ms11', 'ms11.log',
+  ['* Listening on http://0.0.0.0:3000', '2026-11-14 00:15:43,193 INFO app inicio', '  detalle']);
+is $sueltas->{descartadas},    1, 'sin registro previo: ilegible';
+is $sueltas->{ok},             1, 'el registro con formato se normaliza';
+is $sueltas->{continuaciones}, 1, 'la línea siguiente sin hora es continuación';
 
 # Un día sin archivos no rompe: devuelve resultado vacío.
 my $vacio = $tuberia->procesar_dia('2000-01-01');
