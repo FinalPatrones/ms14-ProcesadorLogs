@@ -11,10 +11,9 @@ use ProcesadorLogs::Pipeline;
 my $raiz    = curfile->dirname->child('fixtures', 'logs')->to_string;
 my $tuberia = ProcesadorLogs::Pipeline->new(raiz_logs => $raiz);
 
-# La tubería del esqueleto trae exactamente los dos primeros filtros.
-is scalar(@{$tuberia->filtros}), 2,            'la tubería tiene 2 filtros (parsear, normalizar)';
-is $tuberia->filtros->[0]->id,   'parsear',    'filtro 1 = parsear';
-is $tuberia->filtros->[1]->id,   'normalizar', 'filtro 2 = normalizar';
+# La tubería trae los cuatro filtros, en orden.
+is_deeply [map { $_->id } @{$tuberia->filtros}], [qw(parsear normalizar enriquecer clasificar)],
+  'filtros: parsear, normalizar, enriquecer, clasificar';
 
 my $res = $tuberia->procesar_dia('2026-11-04');
 

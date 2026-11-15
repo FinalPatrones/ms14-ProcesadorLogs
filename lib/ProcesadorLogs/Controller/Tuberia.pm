@@ -1,19 +1,22 @@
 package ProcesadorLogs::Controller::Tuberia;
 use Mojo::Base 'Mojolicious::Controller', -signatures;
 
+use Mojo::IOLoop;
 use ProcesadorLogs::Alarmas;
+use ProcesadorLogs::Ejecucion;
 use ProcesadorLogs::Estado;
-use ProcesadorLogs::Pipeline;
+use ProcesadorLogs::Programador;
 
 # Administración de la tubería (ms14, S5-14 y S6-22). inf01 publica /api/admin/tuberia/*
 # con JWT y entrega X-Usuario-Id y X-Usuario-Roles; solo entra el administrador.
 #
-# POST /admin/tuberia/ejecutar?fecha=AAAA-MM-DD  procesa (o reprocesa) un día de db15.
+# POST /admin/tuberia/ejecutar?fecha=AAAA-MM-DD  procesa (o reprocesa) un día: indexa en db06
+#                                                y publica las AlarmaTecnica (S6-10b).
 # GET  /admin/tuberia/estado                     última ejecución, detalle por servicio,
-#                                                historial y alarmas técnicas recientes.
+#                                                historial, alarmas y salida de eventos.
 #
-# La tubería aún no escribe en db06 ni publica AlarmaTecnica: eso es S6-10b (AUD-207).
-# Las alarmas se detectan con umbrales (ProcesadorLogs::Alarmas) para el panel.
+# Además, el programador (ProcesadorLogs::Programador) ejecuta el día en curso cada
+# MS14_CADA_SEGUNDOS sin que nadie lo pida.
 
 sub _estado_archivo { ProcesadorLogs::Estado->new }
 
@@ -38,6 +41,10 @@ sub autorizar ($c) {
 }
 
 # POST /admin/tuberia/ejecutar?fecha=AAAA-MM-DD
+#
+# La ejecución corre en un subproceso (Mojo::IOLoop->subprocess): un día de db03 tarda varios
+# segundos entre filtros e indexación y no debe bloquear al worker del prefork, que el
+# servidor reinicia si deja de latir. MS14_SUBPROCESO=0 la corre en el mismo proceso (pruebas).
 sub ejecutar ($c) {
   my $fecha = $c->param('fecha') // '';
   if (!_fecha_valida($fecha)) {
@@ -49,57 +56,32 @@ sub ejecutar ($c) {
       }
     );
   }
-
-  my $inicio    = _ahora_iso();
-  my $res       = eval { ProcesadorLogs::Pipeline->new->procesar_dia($fecha) };
-  my $error     = $@;
-  my $alarmas   = ProcesadorLogs::Alarmas->new;
-  my $ejecucion = {
-    ejecucion_id   => 'ejec_' . ($fecha =~ s/-//gr) . '_' . ($inicio =~ s/\D//gr),
-    fecha          => $fecha,
-    iniciada_en    => $inicio,
-    finalizada_en  => _ahora_iso(),
-    solicitada_por => $c->req->headers->header('X-Usuario-Id'),
+  my $quien   = $c->req->headers->header('X-Usuario-Id');
+  my $trabajo = sub { ProcesadorLogs::Ejecucion->new->ejecutar($fecha, origen => 'manual', solicitada_por => $quien) };
+  my $listo   = sub ($e) {
+    return $c->render(status => 500, json => {codigo => 'error_tuberia', mensaje => $e->{mensaje_error}})
+      if $e->{estado} eq 'fallida';
+    return $c->render(
+      status => 202,
+      json   => {
+        ejecucion_id => $e->{ejecucion_id},
+        fecha        => $fecha,
+        estado       => $e->{estado},
+        alarmas      => scalar @{$e->{alarmas}},
+        indexados    => $e->{indexacion}{nuevos},
+        publicadas   => $e->{publicacion}{publicadas},
+      }
+    );
   };
 
-  if ($error) {
-    $ejecucion = {
-      %$ejecucion,
-      estado               => 'fallida',
-      lineas_procesadas    => 0,
-      documentos_indexados => 0,
-      errores              => 1,
-      mensaje_error        => "$error",
-      servicios            => {},
-      niveles              => {},
-      alarmas              => []
-    };
-    _estado_archivo()->registrar($ejecucion);
-    return $c->render(status => 500, json => {codigo => 'error_tuberia', mensaje => "$error"});
-  }
-
-  $ejecucion = {
-    %$ejecucion,
-    estado               => 'completada',
-    lineas_procesadas    => $res->{lineas},
-    documentos_indexados => $res->{ok},
-    errores              => $res->{descartadas},
-    continuaciones       => $res->{continuaciones},
-    servicios            => $res->{servicios},
-    niveles              => $res->{niveles},
-    alarmas              => $alarmas->detectar($res, $ejecucion->{finalizada_en}),
-  };
-  _estado_archivo()->registrar($ejecucion);
-
-  return $c->render(
-    status => 202,
-    json   => {
-      ejecucion_id => $ejecucion->{ejecucion_id},
-      fecha        => $fecha,
-      estado       => 'completada',
-      alarmas      => scalar @{$ejecucion->{alarmas}},
+  return $listo->($trabajo->()) if ($ENV{MS14_SUBPROCESO} // '1') eq '0';
+  $c->inactivity_timeout(600)->render_later;
+  Mojo::IOLoop->subprocess->run_p($trabajo)->then($listo)->catch(
+    sub ($error) {
+      $c->render(status => 500, json => {codigo => 'error_tuberia', mensaje => "$error"});
     }
   );
+  return;
 }
 
 sub _fecha_valida ($fecha) {
@@ -124,22 +106,26 @@ sub estado ($c) {
       historial         => [map { _resumen($_) } $ultima, @anteriores],
       alarmas_recientes => $estado->{alarmas} // [],
       umbrales          => ProcesadorLogs::Alarmas->new->umbrales,
+      salida            => {
+        pendientes => scalar @{$estado->{salida}{pendientes}},
+        publicadas => scalar @{$estado->{salida}{publicadas}},
+      },
+      programacion => {
+        cada_segundos     => ProcesadorLogs::Programador->new->cada,
+        ultima_programada => $estado->{programada},
+      },
     }
   );
 }
 
-my @CAMPOS_RESUMEN = qw(ejecucion_id fecha estado iniciada_en finalizada_en lineas_procesadas
+my @CAMPOS_RESUMEN = qw(ejecucion_id fecha estado origen iniciada_en finalizada_en lineas_procesadas
   documentos_indexados errores continuaciones solicitada_por);
 
 sub _resumen ($e) {
   my %resumen = map { $_ => $e->{$_} } grep { exists $e->{$_} } @CAMPOS_RESUMEN;
-  $resumen{alarmas} = scalar @{$e->{alarmas} // []};
+  $resumen{alarmas}   = scalar @{$e->{alarmas} // []};
+  $resumen{indexados} = $e->{indexacion}{nuevos} if ref $e->{indexacion} eq 'HASH';
   return \%resumen;
-}
-
-sub _ahora_iso {
-  my @t = gmtime;
-  return sprintf '%04d-%02d-%02dT%02d:%02d:%02dZ', $t[5] + 1900, $t[4] + 1, $t[3], $t[2], $t[1], $t[0];
 }
 
 1;

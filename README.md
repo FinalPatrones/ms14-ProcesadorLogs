@@ -106,10 +106,21 @@ existentes.
   "traceId": "abc123", "evento": "OrdenCreada" }
 ```
 
-**Fuera de alcance de S5-14** (llega con S6-10): filtros *enriquecer* y
-*clasificar*, lectura desde Loki (db07), escritura a Elasticsearch (db06),
-publicación de `AlarmaTecnica` y la configuración de filtros vía
-`GET · PUT /admin/tuberia/filtros`.
+**Desde S6-10b (AUD-207, 15-nov):** filtros *enriquecer* y *clasificar*, escritura en
+db06 (`logs-AAAA.MM.DD`, sin duplicar), ráfagas de errores, publicación de `AlarmaTecnica`
+en inf02 `/soporte` (outbox en el estado, db22) y ejecución automática cada 15 min. La
+fuente por defecto es db15; db07 Loki queda como opción (`MS14_FUENTE=loki`) mientras la
+observabilidad siga apagada en la VPS. Falta `GET · PUT /admin/tuberia/filtros`.
+
+| Variable | Defecto | Uso |
+|---|---|---|
+| `ELASTICSEARCH_URL`, `_USER`, `_PASSWORD` | — (inactivo) | db06; las escribe inf05 en `ms14.datos.env` |
+| `RABBITMQ_URL_SOPORTE` | — (inactivo) | inf02 `/soporte`; idem |
+| `MS14_ESTADO` | `/tmp/ms14-estado.json` | estado y outbox; en producción `/var/lib/ms14/estado.json` (db22) |
+| `MS14_CADA_SEGUNDOS` | 900 en producción, 0 fuera | ejecución automática del día en curso |
+| `MS14_RAFAGA_ERRORES`, `MS14_RAFAGA_SEGUNDOS` | 10, 300 | umbral de ráfaga |
+| `MS14_UMBRAL_ERRORES`, `MS14_UMBRAL_DESCARTADAS`, `MS14_MINIMO_LINEAS` | 10, 50, 20 | alarmas por día |
+| `MS14_FUENTE`, `MS14_LOKI_URL` | db15, `http://db07:3100` | fuente de las líneas |
 
 ### Pruebas
 

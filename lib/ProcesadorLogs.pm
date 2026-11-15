@@ -1,6 +1,8 @@
 package ProcesadorLogs;
 use Mojo::Base 'Mojolicious', -signatures;
 
+use ProcesadorLogs::Programador;
+
 # This method will run once at server start
 sub startup ($self) {
 
@@ -23,6 +25,11 @@ sub startup ($self) {
   $admin->post('/ejecutar')->to('Tuberia#ejecutar');
   $admin->get('/estado')->to('Tuberia#estado');
   $admin->get('/respaldos')->to('Respaldos#estado');
+
+  # Tubería automática del día en curso (S6-10b). Los workers del prefork heredan el
+  # temporizador; ProcesadorLogs::Programador deja correr a uno solo.
+  $self->log->info('Tubería programada cada ' . ProcesadorLogs::Programador->new->cada . ' s')
+    if ProcesadorLogs::Programador->new->iniciar;
 }
 
 1;

@@ -21,7 +21,7 @@ $proceso_b->get_ok('/admin/tuberia/estado' => \%ADMIN)->status_is(200)->json_is(
 # El historial y las alarmas tienen tope.
 my $estado = ProcesadorLogs::Estado->new(archivo => "$dir/topes.json");
 for my $i (1 .. 35) {
-  $estado->registrar({ejecucion_id => "e$i", alarmas => [map { {n => $_} } 1 .. 4]});
+  $estado->registrar({ejecucion_id => "e$i", alarmas => [map { {evento_id => "$i-$_"} } 1 .. 4]});
 }
 my $leido = $estado->leer;
 is scalar @{$leido->{historial}},        30,    'conserva las últimas 30 ejecuciones';
@@ -32,8 +32,30 @@ is scalar @{$leido->{alarmas}},          100,   'conserva las últimas 100 alarm
 Mojo::File->new("$dir/danado.json")->spew('{no es json');
 is_deeply(
   ProcesadorLogs::Estado->new(archivo => "$dir/danado.json")->leer,
-  {historial => [], alarmas => []},
+  {historial => [], alarmas => [], salida => {pendientes => [], publicadas => []}},
   'archivo dañado -> estado vacío'
 );
+
+# La misma alarma detectada en dos pasadas queda una sola vez (la más reciente).
+my $dedup = ProcesadorLogs::Estado->new(archivo => "$dir/dedup.json");
+$dedup->registrar({ejecucion_id => 'a', alarmas => [{evento_id => 'x', detectada_en => '1'}]});
+$dedup->registrar({ejecucion_id => 'b', alarmas => [{evento_id => 'x', detectada_en => '2'}, {tipo => 'T'}]});
+is_deeply [map { $_->{detectada_en} // $_->{tipo} } @{$dedup->leer->{alarmas}}], [2, 'T'], 'una alarma por evento_id';
+
+# Ejecución programada: queda su hora.
+$dedup->registrar({ejecucion_id => 'c', origen => 'programada', finalizada_en => '2026-11-15T01:00:00Z'});
+is $dedup->leer->{programada}, '2026-11-15T01:00:00Z', 'hora de la última ejecución programada';
+
+# Salida (outbox): encolar sin duplicar, confirmar y no volver a encolar lo publicado.
+my $salida = ProcesadorLogs::Estado->new(archivo => "$dir/salida.json");
+is $salida->encolar([{eventId => 'e1'}, {eventId => 'e2'}, {eventId => 'e1'}]), 2, 'encola dos, ignora el repetido';
+is $salida->encolar([{eventId => 'e2'}, {eventId => 'e3'}]), 1, 'lo pendiente no se vuelve a encolar';
+is_deeply [map { $_->{eventId} } @{$salida->pendientes}], [qw(e1 e2 e3)], 'pendientes en orden';
+is $salida->confirmar(['e1', 'e3']), 1, 'quedan pendientes los no confirmados';
+is_deeply [map { $_->{eventId} } @{$salida->pendientes}], ['e2'], 'solo e2 pendiente';
+ok $salida->publicadas->{e1}, 'e1 publicada';
+is $salida->encolar([{eventId => 'e1'}]), 0, 'lo publicado no se vuelve a encolar';
+$salida->confirmar([map { "p$_" } 1 .. 2005]);
+is scalar keys %{$salida->publicadas}, 2000, 'conserva los últimos 2000 eventId publicados';
 
 done_testing();

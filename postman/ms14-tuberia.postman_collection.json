@@ -149,7 +149,39 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.test('202 con 2 alarmas', () => { pm.response.to.have.status(202); pm.expect(pm.response.json().alarmas).to.eql(2); });"
+              "const r = pm.response.json();",
+              "pm.test('202 con 3 alarmas (ráfaga, errores altos, ilegibles)', () => { pm.response.to.have.status(202); pm.expect(r.alarmas).to.eql(3); });",
+              "pm.test('indexados y publicadas vienen en la respuesta', () => { pm.expect(r).to.have.property('indexados'); pm.expect(r).to.have.property('publicadas'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reprocesar el mismo día sin duplicar",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/admin/tuberia/ejecutar?fecha=2026-11-05",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "admin-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const r = pm.response.json();",
+              "pm.test('202 completada', () => { pm.response.to.have.status(202); pm.expect(r.estado).to.eql('completada'); });",
+              "pm.test('db06: nada nuevo al reprocesar (ids deterministas)', () => pm.expect(r.indexados).to.eql(0));",
+              "pm.test('inf02: la misma alarma no se vuelve a publicar', () => pm.expect(r.publicadas).to.eql(0));"
             ]
           }
         }
@@ -179,9 +211,14 @@
               "const d = pm.response.json();",
               "pm.test('200 con la última ejecución', () => { pm.response.to.have.status(200); pm.expect(d.fecha).to.eql('2026-11-05'); });",
               "pm.test('detalle por servicio con niveles', () => pm.expect(d.servicios.ms09.niveles.ERROR).to.eql(12));",
-              "pm.test('historial con las dos ejecuciones, la más reciente primero', () => pm.expect(d.historial.map(h => h.fecha).slice(0, 2)).to.eql(['2026-11-05', '2026-11-04']));",
-              "pm.test('alarmas recientes', () => pm.expect(d.alarmas_recientes.map(a => a.tipo + ':' + a.servicio)).to.include.members(['ERRORES_ALTOS:ms09', 'LINEAS_ILEGIBLES:ms11']));",
-              "pm.test('umbrales visibles', () => pm.expect(d.umbrales.errores).to.eql(10));"
+              "pm.test('umbrales visibles', () => pm.expect(d.umbrales.errores).to.eql(10));",
+              "pm.test('historial: reproceso, ejecución y día anterior', () => pm.expect(d.historial.map(h => h.fecha).slice(0, 3)).to.eql(['2026-11-05', '2026-11-05', '2026-11-04']));",
+              "pm.test('alarmas recientes sin repetir', () => pm.expect(d.alarmas_recientes.map(a => a.tipo + ':' + a.servicio)).to.have.members(['RAFAGA_ERRORES:ms09', 'ERRORES_ALTOS:ms09', 'LINEAS_ILEGIBLES:ms11']));",
+              "pm.test('la ráfaga trae su ventana', () => { const r = d.alarmas_recientes.find(a => a.tipo === 'RAFAGA_ERRORES'); pm.expect(r.valor).to.eql(12); pm.expect(r.ventana_segundos).to.eql(300); pm.expect(r.evento_id).to.match(/^[0-9a-f-]{36}$/); });",
+              "pm.test('indexación en db06 y salida de eventos', () => { pm.expect(d).to.have.property('indexacion'); pm.expect(d).to.have.property('publicacion'); pm.expect(d.salida).to.have.property('pendientes'); });",
+              "if (d.indexacion.activa) { pm.test('db06 activo: todo repetido en el reproceso', () => pm.expect(d.indexacion.repetidos).to.be.above(40)); }",
+              "if (d.publicacion.activa) { pm.test('inf02 activo: salida vacía y alarmas publicadas', () => { pm.expect(d.salida.pendientes).to.eql(0); pm.expect(d.alarmas.filter(a => a.publicable).every(a => a.publicada)).to.eql(true); }); }",
+              "pm.test('programación visible', () => pm.expect(d.programacion).to.have.property('cada_segundos'));"
             ]
           }
         }
