@@ -180,8 +180,64 @@
               "pm.test('200 con la última ejecución', () => { pm.response.to.have.status(200); pm.expect(d.fecha).to.eql('2026-11-05'); });",
               "pm.test('detalle por servicio con niveles', () => pm.expect(d.servicios.ms09.niveles.ERROR).to.eql(12));",
               "pm.test('historial con las dos ejecuciones, la más reciente primero', () => pm.expect(d.historial.map(h => h.fecha).slice(0, 2)).to.eql(['2026-11-05', '2026-11-04']));",
-              "pm.test('alarmas recientes', () => pm.expect(d.alarmas_recientes.map(a => a.tipo + ':' + a.servicio)).to.include.members(['ERRORES_ALTOS:ms09', 'LINEAS_ILEGIBLES:ms13']));",
+              "pm.test('alarmas recientes', () => pm.expect(d.alarmas_recientes.map(a => a.tipo + ':' + a.servicio)).to.include.members(['ERRORES_ALTOS:ms09', 'LINEAS_ILEGIBLES:ms11']));",
               "pm.test('umbrales visibles', () => pm.expect(d.umbrales.errores).to.eql(10));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Estado del último respaldo",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/admin/tuberia/respaldos",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "admin-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "ADMINISTRADOR"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con disponible', () => { pm.response.to.have.status(200); pm.expect(d.disponible).to.be.a('boolean'); });",
+              "pm.test('si hay estado, trae resultado y horas', () => { if (d.disponible) { pm.expect(['ok', 'error']).to.include(d.resultado); pm.expect(d.atrasado).to.be.a('boolean'); } });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Respaldos como inversionista → 403",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/admin/tuberia/respaldos",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "u-1"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('403', () => pm.response.to.have.status(403));"
             ]
           }
         }

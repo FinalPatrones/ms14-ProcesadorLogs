@@ -22,6 +22,7 @@ sub startup ($self) {
   my $admin = $r->under('/admin/tuberia')->to('Tuberia#autorizar');
   $admin->post('/ejecutar')->to('Tuberia#ejecutar');
   $admin->get('/estado')->to('Tuberia#estado');
+  $admin->get('/respaldos')->to('Respaldos#estado');
 }
 
 1;

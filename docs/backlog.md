@@ -2,6 +2,7 @@
 
 ## Hecho
 
+- [x] 14-nov · `GET /admin/tuberia/respaldos`: estado del último respaldo a Azure Blob que inf05 deja en db15 (UI-ADM-08). Rama `feat/ms14/administracion/estado-respaldos`. Apunte `2026-11-14-estado-respaldos.md`.
 - [x] 11-nov · Esqueleto de la tubería: filtros parsear y normalizar sobre db15 (S5-14).
 - [x] 14-nov · Estado compartido entre procesos, detalle por servicio y nivel, historial, alarmas técnicas con umbrales, permiso de administrador y formatos reales de db15 (S6-22, AUD-211).
 - [x] 14-nov · Formatos de la infraestructura y de los servicios que faltaban (PostgreSQL, MongoDB, Redis, Elasticsearch, logfmt de Loki/Alloy, RabbitMQ, Nest, GIN, nginx, Mojolicious) y líneas de continuación contadas aparte de las ilegibles. Rama `feat/ms14/tuberia/formatos-infra-y-continuaciones`.
