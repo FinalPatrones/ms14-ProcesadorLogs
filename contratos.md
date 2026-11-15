@@ -11,6 +11,7 @@
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
 | POST | `/admin/tuberia/ejecutar?fecha=AAAA-MM-DD` | JWT · `ADMINISTRADOR` | **Implementado:** procesa o reprocesa un día. 202 `{ejecucion_id, fecha, estado, alarmas}` · 400 `fecha_invalida` · 401 · 403. |
+| GET | `/admin/tuberia/respaldos` | JWT · `ADMINISTRADOR` | **14-nov:** estado del último respaldo (db16 → db21) que el script de inf05 deja en `<logs>/respaldos/estado.json`: `{ disponible, fecha, terminadoEn, resultado (ok\|error), etapa, azure (si\|no\|error), cifrado, tamano, detalle, horasDesde, atrasado (> 26 h) }`; sin archivo, `disponible: false`. |
 | GET | `/admin/tuberia/estado` | JWT · `ADMINISTRADOR` | **Implementado (S6-22):** última ejecución con detalle por servicio y nivel, historial y alarmas técnicas recientes. 404 `sin_ejecucion`. |
 | GET, PUT | `/admin/tuberia/filtros` | JWT · administrador | Activa, desactiva u ordena filtros. |
 

@@ -88,6 +88,39 @@ paths:
         "403":
           $ref: "#/components/responses/Prohibido"
 
+  /admin/tuberia/respaldos:
+    get:
+      tags: [Tubería]
+      operationId: estadoRespaldos
+      summary: Estado del último respaldo (Azure Blob)
+      description: >-
+        Lee estado.json que deja acciones-ud-respaldo (inf05) en la carpeta de logs (db15).
+        atrasado es verdadero si terminó hace más de 26 horas. Sin archivo responde
+        disponible=false. Solo ADMINISTRADOR.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Estado del respaldo.
+          content:
+            application/json:
+              example:
+                disponible: true
+                fecha: "2026-11-14"
+                terminadoEn: "2026-11-14T08:20:00Z"
+                resultado: error
+                etapa: azure
+                azure: error
+                cifrado: si
+                tamano: 3.4M
+                detalle: Falló en la etapa azure (código 22).
+                horasDesde: 5.2
+                atrasado: false
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/Prohibido"
+
   /admin/tuberia/estado:
     get:
       tags: [Tubería]
