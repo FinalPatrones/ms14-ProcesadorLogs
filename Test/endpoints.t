@@ -1,6 +1,7 @@
 use Mojo::Base -strict;
 use Test::More;
 use Test::Mojo;
+use Mojo::JSON qw(false);
 
 use File::Temp qw(tempdir);
 use Mojo::File qw(curfile);
@@ -9,6 +10,7 @@ use Mojo::File qw(curfile);
 # archivo temporal (en producción, /tmp/ms14-estado.json dentro del contenedor).
 $ENV{ACCIONES_UD_LOGS} = curfile->dirname->child('fixtures', 'logs')->to_string;
 $ENV{MS14_ESTADO}      = tempdir(CLEANUP => 1) . '/estado.json';
+delete @ENV{qw(ELASTICSEARCH_URL RABBITMQ_URL_SOPORTE MS14_CADA_SEGUNDOS MS14_FUENTE)};
 
 my $t     = Test::Mojo->new('ProcesadorLogs');
 my %ADMIN = ('X-Usuario-Id' => 'admin-1', 'X-Usuario-Roles' => 'ADMINISTRADOR');
@@ -52,17 +54,25 @@ $t->get_ok('/admin/tuberia/estado' => \%ADMIN)
   ->json_is('/historial/0/fecha'             => '2026-11-04');
 
 # Reprocesar otro día con formatos reales: aparecen las alarmas y el historial crece.
-$t->post_ok('/admin/tuberia/ejecutar?fecha=2026-11-05' => \%ADMIN)->status_is(202)->json_is('/alarmas' => 2);
+$t->post_ok('/admin/tuberia/ejecutar?fecha=2026-11-05' => \%ADMIN)->status_is(202)->json_is('/alarmas' => 3);
 $t->get_ok('/admin/tuberia/estado' => \%ADMIN)
   ->status_is(200)
-  ->json_is('/fecha'                        => '2026-11-05')
-  ->json_is('/historial/1/fecha'            => '2026-11-04')
-  ->json_is('/historial/0/alarmas'          => 2)
-  ->json_is('/alarmas_recientes/0/tipo'     => 'ERRORES_ALTOS')
-  ->json_is('/alarmas_recientes/0/servicio' => 'ms09')
-  ->json_is('/alarmas_recientes/1/tipo'     => 'LINEAS_ILEGIBLES')
-  ->json_is('/alarmas_recientes/1/servicio' => 'ms11')
-  ->json_is('/servicios/ms13/ok'            => 25);
+  ->json_is('/fecha'                          => '2026-11-05')
+  ->json_is('/historial/1/fecha'              => '2026-11-04')
+  ->json_is('/historial/0/alarmas'            => 3)
+  ->json_is('/historial/0/origen'             => 'manual')
+  ->json_is('/alarmas_recientes/0/tipo'       => 'RAFAGA_ERRORES')
+  ->json_is('/alarmas_recientes/0/servicio'   => 'ms09')
+  ->json_is('/alarmas_recientes/0/valor'      => 12)
+  ->json_is('/alarmas_recientes/1/tipo'       => 'ERRORES_ALTOS')
+  ->json_is('/alarmas_recientes/2/tipo'       => 'LINEAS_ILEGIBLES')
+  ->json_is('/alarmas_recientes/2/servicio'   => 'ms11')
+  ->json_is('/alarmas_recientes/2/publicable' => false)
+  ->json_is('/salida/pendientes'              => 2)
+  ->json_is('/indexacion/activa'              => false)
+  ->json_is('/publicacion/activa'             => false)
+  ->json_is('/programacion/cada_segundos'     => 0)
+  ->json_is('/servicios/ms13/ok'              => 25);
 
 # Fecha inválida -> 400.
 for my $fecha ('04-11-2026', '2026-13-01', '') {

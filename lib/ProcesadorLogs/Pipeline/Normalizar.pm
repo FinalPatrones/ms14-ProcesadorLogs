@@ -14,6 +14,7 @@ use Digest::SHA qw(sha1_hex);
 #   usuario   -> id de usuario, o undef si no aplica
 #   traceId   -> id de traza distribuida, o undef
 #   evento    -> nombre del evento / acción
+#   mensaje   -> texto del log (S6-10b: lo usan Clasificar y el índice logs-* de db06)
 #
 # Además calcula un IDENTIFICADOR DETERMINISTA por línea (hash de servicio +
 # archivo + número de línea). Reprocesar un día produce el mismo id, así que la
@@ -27,6 +28,7 @@ my %ALIAS = (
   usuario  => [qw(usuario user usr uid user_id)],
   traceId  => [qw(trace traceId traceid trace_id tid)],
   evento   => [qw(evento event evt accion action)],
+  mensaje  => [qw(mensaje msg message)],
 );
 
 # Equivalencias de nivel -> forma canónica en mayúsculas.
@@ -80,12 +82,14 @@ sub procesar ($self, $registro) {
   $doc{nivel} = _nivel_canonico($doc{nivel});
 
   # Limpia vacíos: deja undef en vez de cadena vacía.
-  for my $k (qw(usuario traceId evento)) {
+  for my $k (qw(usuario traceId evento mensaje)) {
     $doc{$k} = undef if defined $doc{$k} && !length $doc{$k};
   }
 
   # Identificador determinista por línea -> idempotencia al reprocesar.
   $doc{id} = _id_determinista($registro);
+
+  $doc{formato} = $registro->{formato};
 
   $registro->{doc} = \%doc;
   return $registro;

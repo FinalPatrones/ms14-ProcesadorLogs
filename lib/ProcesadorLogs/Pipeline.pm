@@ -1,26 +1,51 @@
 package ProcesadorLogs::Pipeline;
 use Mojo::Base -base, -signatures;
 
-use Mojo::File qw(path);
+use ProcesadorLogs::Fuente::Db15;
+use ProcesadorLogs::Fuente::Loki;
 use ProcesadorLogs::Pipeline::Parsear;
 use ProcesadorLogs::Pipeline::Normalizar;
+use ProcesadorLogs::Pipeline::Enriquecer;
+use ProcesadorLogs::Pipeline::Clasificar;
+use Time::Local qw(timegm);
 
-# Esqueleto de la tubería (patrón tubería y filtro, ms14 · tarea S5-14).
+# Tubería de logs técnicos (patrón tubería y filtro, ms14 · S5-14, S6-10b).
 #
-# Encadena los filtros activos en orden y procesa, línea a línea, los logs de un
-# día en db15. Por ahora solo trae los DOS primeros filtros del catálogo:
-#   1. parsear    -> extrae campos crudos con regex por servicio
-#   2. normalizar -> esquema común (hora, servicio, nivel, usuario, traceId, evento)
-# Los siguientes filtros (enriquecer, clasificar) y la salida a db06 se agregan
-# en S6-10 sin tocar estos (composición sobre modificación).
+#   fuente (db15 o db07) -> parsear -> normalizar -> enriquecer -> clasificar -> sumidero (db06)
 #
+# Cada filtro respeta la interfaz ProcesadorLogs::Pipeline::Filtro y se prueba por separado.
+# La fuente entrega las líneas de un servicio con un iterador y los documentos salen al
+# sumidero por lotes: un día de db03 pasa de 60 000 líneas y ms14 corre con poca memoria.
+
 # Raíz de db15. En producción es /srv/acciones-ud/logs; en pruebas se inyecta otra.
 has raiz_logs => sub { $ENV{ACCIONES_UD_LOGS} // '/srv/acciones-ud/logs' };
 
-# Filtros de la tubería, en orden. Cada uno respeta la interfaz Filtro->procesar.
-has filtros => sub {
-  [ProcesadorLogs::Pipeline::Parsear->new, ProcesadorLogs::Pipeline::Normalizar->new,];
+# Fuente de las líneas: db15 por defecto; db07 Loki con MS14_FUENTE=loki.
+has fuente => sub ($self) {
+  return ($ENV{MS14_FUENTE} // '') eq 'loki'
+    ? ProcesadorLogs::Fuente::Loki->new
+    : ProcesadorLogs::Fuente::Db15->new(raiz => $self->raiz_logs);
 };
+
+# Filtros de la tubería, en orden.
+has filtros => sub {
+  [
+    ProcesadorLogs::Pipeline::Parsear->new,    ProcesadorLogs::Pipeline::Normalizar->new,
+    ProcesadorLogs::Pipeline::Enriquecer->new, ProcesadorLogs::Pipeline::Clasificar->new,
+  ];
+};
+
+# Documentos por lote hacia el sumidero.
+has lote => 500;
+
+# Tope del mensaje con sus continuaciones (un stack trace largo no debe crecer sin fin).
+my $MAX_MENSAJE = 8000;
+
+# Una línea sin hora que sigue a un registro es CONTINUACIÓN (stack trace, banner, salida de
+# migraciones, línea en blanco) y se pega al mensaje del registro anterior. Si trae una hora
+# o no hay registro previo es ILEGIBLE: así la alarma LINEAS_ILEGIBLES sigue avisando de un
+# formato de log nuevo.
+my $HORA = qr/\d{1,2}:\d{2}:\d{2}/;
 
 # Procesa un registro crudo a través de todos los filtros activos.
 # Devuelve el registro final, o undef si algún filtro lo descartó.
@@ -32,109 +57,125 @@ sub procesar_registro ($self, $registro) {
   return $registro;
 }
 
-# Procesa las líneas de un archivo de log ya abierto en memoria.
-#   $servicio: ms01..ms14 (deducido del nombre de archivo).
-#   $archivo:  nombre del archivo (para el id determinista).
-#   $lineas:   array-ref de líneas (sin el salto de línea final).
-# Devuelve { docs => [...], lineas => N, ok => N, continuaciones => N, descartadas => N }.
-#
-# Una línea que no casa con ningún formato es CONTINUACIÓN del registro anterior si no
-# trae una hora (stack traces, banner de Spring, detalle de Hikari, salida de las
-# migraciones, líneas en blanco) y el archivo ya tuvo un registro. Si trae una hora
-# o no hay registro previo, es ILEGIBLE (descartada): así la alarma LINEAS_ILEGIBLES
-# sigue avisando de un formato de log nuevo.
-my $HORA = qr/\d{1,2}:\d{2}:\d{2}/;
+# Procesa las líneas de un arreglo (pruebas y fuentes pequeñas). Ver procesar_iterador.
+sub procesar_lineas ($self, $servicio, $archivo, $lineas, $sumidero = undef) {
+  my $i = 0;
+  return $self->procesar_iterador($servicio, $archivo, sub { $i < @$lineas ? $lineas->[$i++] : undef }, $sumidero);
+}
 
-sub procesar_lineas ($self, $servicio, $archivo, $lineas) {
-  my @docs;
+# Procesa las líneas que entrega $siguiente (coderef: la siguiente línea o undef).
+#   $sumidero: coderef que recibe un arreglo de documentos por lote. Sin sumidero, los
+#   documentos se devuelven en {docs} (pruebas).
+# Devuelve { docs?, lineas, ok, continuaciones, descartadas, niveles, categorias, errores_en }.
+# errores_en son las horas (epoch) de las líneas ERROR y FATAL, para detectar ráfagas.
+sub procesar_iterador ($self, $servicio, $archivo, $siguiente, $sumidero = undef) {
+  my (@docs, @lote, %niveles, %categorias, @errores_en);
   my ($total, $ok, $continuaciones, $descartadas) = (0, 0, 0, 0);
-  my %niveles;
 
-  my $nro = 0;
-  for my $linea (@$lineas) {
-    $nro++;
+  my $soltar = sub ($todos) {
+    my @listos = $todos ? splice(@lote) : splice(@lote, 0, @lote - 1);
+    return unless @listos;
+    for my $doc (@listos) {
+      ProcesadorLogs::Pipeline::Clasificar->new->procesar({doc => $doc}) if delete $doc->{_continuado};
+      $categorias{$doc->{categoria} // 'GENERAL'}++;
+    }
+    if   ($sumidero) { $sumidero->(\@listos) }
+    else             { push @docs, @listos }
+  };
+
+  while (defined(my $linea = $siguiente->())) {
     $total++;
     my $registro = $self->procesar_registro(
       {
         servicio  => $servicio,
         archivo   => $archivo,
-        linea_nro => $nro,
+        linea_nro => $total,
         linea     => $linea,
       }
     );
     if ($registro && $registro->{doc}) {
-      push @docs, $registro->{doc};
-      $niveles{$registro->{doc}{nivel}}++;
+      my $doc = $registro->{doc};
+      push @lote, $doc;
+      $niveles{$doc->{nivel}}++;
+      push @errores_en, [_epoch($doc->{hora}), $doc->{nivel}] if $doc->{nivel} eq 'ERROR' || $doc->{nivel} eq 'FATAL';
       $ok++;
+      $soltar->(0) if @lote > $self->lote;
     }
-    elsif (@docs && $linea !~ $HORA) {
+    elsif (@lote && $linea !~ $HORA) {
+      _continuar($lote[-1], $linea);
       $continuaciones++;
     }
     else {
       $descartadas++;
     }
   }
+  $soltar->(1);
 
   return {
-    docs           => \@docs,
+    ($sumidero ? () : (docs => \@docs)),
     lineas         => $total,
     ok             => $ok,
     continuaciones => $continuaciones,
     descartadas    => $descartadas,
-    niveles        => \%niveles
+    niveles        => \%niveles,
+    categorias     => \%categorias,
+    errores_en     => \@errores_en,
   };
 }
 
-# Procesa todos los servicios de un día leyendo db15.
-#   /srv/acciones-ud/logs/{servicio}/{servicio}-AAAA-MM-DD.log
+# Procesa todos los servicios de un día de la fuente.
+#   $sumidero: igual que en procesar_iterador.
 # Devuelve un resumen por servicio y agregado.
-sub procesar_dia ($self, $fecha) {
+sub procesar_dia ($self, $fecha, $sumidero = undef) {
   die "fecha inválida (se espera AAAA-MM-DD): $fecha\n"
     unless defined $fecha && $fecha =~ /^\d{4}-\d{2}-\d{2}$/;
 
-  my $raiz = path($self->raiz_logs);
-  my %por_servicio;
-  my @docs;
+  my $fuente = $self->fuente;
+  my (%por_servicio, @docs, %niveles);
   my ($lineas, $ok, $continuaciones, $descartadas) = (0, 0, 0, 0);
-  my %niveles;
 
-  if (-d $raiz) {
-    for my $dir (sort { $a->basename cmp $b->basename } @{$raiz->list({dir => 1})}) {
-      next unless -d $dir;
-      my $servicio = $dir->basename;
-      my $archivo  = "$servicio-$fecha.log";
-      my $ruta     = $dir->child($archivo);
-      next unless -f $ruta;
+  for my $servicio (@{$fuente->servicios($fecha)}) {
+    my $r = $self->procesar_iterador(
+      $servicio,
+      $fuente->archivo($servicio, $fecha),
+      $fuente->lineas($servicio, $fecha), $sumidero
+    );
 
-      my @ls = split /\r?\n/, $ruta->slurp;
-      my $r  = $self->procesar_lineas($servicio, $archivo, \@ls);
-
-      $por_servicio{$servicio} = {
-        lineas         => $r->{lineas},
-        ok             => $r->{ok},
-        continuaciones => $r->{continuaciones},
-        descartadas    => $r->{descartadas},
-        niveles        => $r->{niveles},
-      };
-      $niveles{$_} += $r->{niveles}{$_} for keys %{$r->{niveles}};
-      push @docs, @{$r->{docs}};
-      $lineas         += $r->{lineas};
-      $ok             += $r->{ok};
-      $continuaciones += $r->{continuaciones};
-      $descartadas    += $r->{descartadas};
-    }
+    $por_servicio{$servicio}
+      = {map { $_ => $r->{$_} } qw(lineas ok continuaciones descartadas niveles categorias errores_en)};
+    $niveles{$_} += $r->{niveles}{$_} for keys %{$r->{niveles}};
+    push @docs, @{$r->{docs}} unless $sumidero;
+    $lineas         += $r->{lineas};
+    $ok             += $r->{ok};
+    $continuaciones += $r->{continuaciones};
+    $descartadas    += $r->{descartadas};
   }
 
   return {
-    fecha          => $fecha,
-    servicios      => \%por_servicio,
-    docs           => \@docs,
+    fecha     => $fecha,
+    fuente    => $fuente->nombre,
+    servicios => \%por_servicio,
+    ($sumidero ? () : (docs => \@docs)),
     lineas         => $lineas,
     ok             => $ok,
     continuaciones => $continuaciones,
     descartadas    => $descartadas,
     niveles        => \%niveles,
   };
+}
+
+sub _continuar ($doc, $linea) {
+  return if $linea =~ /^\s*$/;
+  my $mensaje = $doc->{mensaje} // '';
+  return if length $mensaje >= $MAX_MENSAJE;
+  $doc->{mensaje}     = substr(length $mensaje ? "$mensaje\n$linea" : $linea, 0, $MAX_MENSAJE);
+  $doc->{_continuado} = 1;
+}
+
+# '2026-11-14T00:15:56.505Z' -> epoch UTC (segundos).
+sub _epoch ($hora) {
+  my ($a, $m, $d, $h, $mi, $s) = $hora =~ /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/ or return 0;
+  return timegm($s, $mi, $h, $d, $m - 1, $a);
 }
 
 1;

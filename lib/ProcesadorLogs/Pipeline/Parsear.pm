@@ -1,7 +1,7 @@
 package ProcesadorLogs::Pipeline::Parsear;
 use Mojo::Base 'ProcesadorLogs::Pipeline::Filtro', -signatures;
 
-use Mojo::JSON qw(decode_json);
+use Mojo::JSON qw(from_json);
 
 # Filtro 1 de la tubería: PARSEAR.
 #
@@ -333,7 +333,7 @@ sub _casar ($regex, $linea) {
 # Una línea JSON con al menos hora y nivel; sus valores escalares quedan como campos crudos.
 sub _json ($linea) {
   return undef unless $linea =~ /^\s*\{.*\}\s*$/;
-  my $datos = eval { decode_json($linea) };
+  my $datos = eval { from_json($linea) };    # la línea ya llega decodificada (texto)
   return undef unless ref $datos eq 'HASH';
   my %crudo = map { $_ => $datos->{$_} } grep { defined $datos->{$_} && !ref $datos->{$_} } keys %$datos;
 
